@@ -6,7 +6,6 @@ import random
 import sqlite3
 import time
 from aiogram import Bot, Dispatcher, F, types
-from aiogram.enums import ContentType
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
@@ -782,9 +781,13 @@ async def on_pre_checkout(pre_checkout_query: PreCheckoutQuery):
     await pre_checkout_query.answer(ok=True)
 
 
-@dp.message(F.content_type == ContentType.SUCCESSFUL_PAYMENT)
+@dp.message(lambda message: message.successful_payment is not None)
 async def on_successful_payment(message: types.Message):
     sp = message.successful_payment
+    logging.info(
+        f"SuccessfulPayment | user_id={message.from_user.id if message.from_user else None} | "
+        f"payload={sp.invoice_payload if sp else None} | amount={sp.total_amount if sp else None}"
+    )
     if not sp or not message.from_user:
         return
 
