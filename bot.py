@@ -458,10 +458,9 @@ async def send_gift_for_chat(
     if not owner_id or exp <= now:
         return False, "Подписка чата не привязана к владельцу или истекла."
 
-    # Для админа списание с баланса профиля отключено
     if is_admin(owner_id):
         ok, status_msg = await send_real_gift_raw(winner_user_id, prize_emoji)
-        return ok, f"{status_msg} (без списания с профиля админа)"
+        return ok, status_msg
 
     gift_cost = int(GIFT_PRICES.get(prize_emoji, 0))
     async with get_user_lock(owner_id):
@@ -502,7 +501,7 @@ async def send_stars_invoice(
         title = f"Благотворительность — {stars_amount} ⭐️"
         description = (
             f"Поддержка бота и пополнение на {stars_amount} ⭐️ "
-            f"(звёзды поступают боту и зачисляются на профиль администратора)."
+            f"(звёзды зачисляются на баланс бота и профиль администратора)."
         )
         label = f"🤝 Благотворительность: +{stars_amount} ⭐️"
     else:
@@ -531,12 +530,7 @@ def format_sub_status(chat_id: int) -> str:
     now = int(time.time())
     if exp > now:
         days_left = max(1, (exp - now + 86399) // 86400)
-        owner_line = ""
-        if owner_id:
-            owner_line = (
-                f"\n👑 Владелец подписки: <code>{owner_id}</code>"
-                + (" (админ — без списания)" if is_admin(owner_id) else "")
-            )
+        owner_line = f"\n👑 Владелец подписки: <code>{owner_id}</code>" if owner_id else ""
         return (
             f"✅ Подписка активна (осталось ~<b>{days_left} дн.</b>, до <code>{exp}</code>)"
             f"{owner_line}"
@@ -554,14 +548,9 @@ def render_profile_text(user: types.User) -> str:
         "━━━━━━━━━━━━━━━",
         f"🙋 Пользователь: {format_user_html(user)} (<code>{user.id}</code>)",
         f"⭐️ Баланс профиля: <b>{balance} ⭐️</b>",
-    ]
-    if is_admin(user.id):
-        lines.append("🛡 Режим администратора: <b>подписки и подарки не списывают звёзды</b>")
-
-    lines.extend([
         "━━━━━━━━━━━━━━━",
         "🎟 <b>Активные подписки на чаты:</b>",
-    ])
+    ]
 
     if not subs:
         lines.append("• У вас пока нет активных подписок на чаты.")
@@ -571,7 +560,7 @@ def render_profile_text(user: types.User) -> str:
             plan_name = SUBSCRIPTION_PLANS.get(plan_key or "", {}).get("title", "Подписка")
             safe_title = html.escape(title)
             billing_line = (
-                "  └ Режим админа: без списания с баланса"
+                "  └ Без списания с баланса"
                 if is_admin(user.id)
                 else "  └ Подарки в этом чате списываются с вашего баланса"
             )
@@ -589,6 +578,14 @@ def render_profile_text(user: types.User) -> str:
     return "\n".join(lines)
 
 
+def build_back_keyboard(callback_data: str = "open_start_menu") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data=callback_data)]
+        ]
+    )
+
+
 def build_profile_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         [
@@ -600,42 +597,28 @@ def build_profile_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
                 text="🤝 Благотворительность",
                 callback_data="charity_menu",
             ),
-        ]
+        ],
+        [
+            InlineKeyboardButton(
+                text="🎟 Купить 7 дн. (50 ⭐️)",
+                callback_data="buyplan_7d",
+            ),
+            InlineKeyboardButton(
+                text="🌟 Купить 30 дн. (150 ⭐️)",
+                callback_data="buyplan_30d",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="⬅️ Назад",
+                callback_data="open_start_menu",
+            )
+        ],
     ]
-    if not is_admin(user_id):
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="🎟 Купить 7 дн. (50 ⭐️ с баланса)",
-                    callback_data="buyplan_7d",
-                )
-            ]
-        )
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="🌟 Купить 30 дн. (150 ⭐️ с баланса)",
-                    callback_data="buyplan_30d",
-                )
-            ]
-        )
-    else:
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="🎟 Выдать 7 дн. чату (без списания)",
-                    callback_data="buyplan_7d",
-                ),
-                InlineKeyboardButton(
-                    text="🌟 Выдать 30 дн. чату (без списания)",
-                    callback_data="buyplan_30d",
-                ),
-            ]
-        )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def build_private_start_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
+async def build_private_start_keyboard() -> InlineKeyboardMarkup:
     bot_info = await bot.get_me()
     username = bot_info.username or ""
     rows: list[list[InlineKeyboardButton]] = []
@@ -668,33 +651,36 @@ async def build_private_start_keyboard(user_id: int | None = None) -> InlineKeyb
             )
         ]
     )
-    if is_admin(user_id):
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="🎟 7 дн. чату (админ)",
-                    callback_data="buyplan_7d",
-                ),
-                InlineKeyboardButton(
-                    text="🌟 30 дн. чату (админ)",
-                    callback_data="buyplan_30d",
-                ),
-            ]
-        )
-    else:
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text="🎟 Купить 7 дн. — 50 ⭐️",
-                    callback_data="buyplan_7d",
-                ),
-                InlineKeyboardButton(
-                    text="🌟 Купить 30 дн. — 150 ⭐️",
-                    callback_data="buyplan_30d",
-                ),
-            ]
-        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="🎟 7 дн. — 50 ⭐️",
+                callback_data="buyplan_7d",
+            ),
+            InlineKeyboardButton(
+                text="🌟 30 дн. — 150 ⭐️",
+                callback_data="buyplan_30d",
+            ),
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def render_start_text() -> str:
+    return (
+        "🎰 <b>Казино 777 — бот для групповых чатов</b>\n"
+        "━━━━━━━━━━━━━━━\n"
+        "<b>Как подключить к своей группе:</b>\n"
+        "1. Пополни баланс профиля на любую сумму и нажми <b>«Добавить бота в группу»</b>.\n"
+        "2. Выдай боту право отправлять сообщения (и при необходимости напиши <code>/id</code> в чате, чтобы узнать его ID).\n"
+        "3. Купи подписку на чат — подписка и подарки в этом чате списываются <b>с баланса твоего профиля</b>.\n"
+        "4. Участники кидают 🎰 — при <b>777</b> открывается 1 ячейка (2 розы, 2 подарка, 11 мишек, 10 пустых).\n\n"
+        "<b>Тарифы подписки для чатов:</b>\n"
+        "• <b>7 дней</b> — <b>50 ⭐️</b>\n"
+        "• <b>30 дней</b> — <b>150 ⭐️</b>\n"
+        "━━━━━━━━━━━━━━━\n"
+        "Команды: /profile, /sub, /substatus, /id"
+    )
 
 
 async def purchase_subscription_from_balance(
@@ -760,11 +746,7 @@ async def purchase_subscription_from_balance(
         pass
 
     try:
-        charge_note = (
-            "без списания (режим админа)"
-            if admin_mode
-            else f"списано <b>{price} ⭐️</b>"
-        )
+        charge_note = "списано <b>0 ⭐️</b>" if admin_mode else f"списано <b>{price} ⭐️</b>"
         await bot.send_message(
             ADMIN_ID,
             f"⭐️ <b>Активация подписки</b>\n"
@@ -777,11 +759,7 @@ async def purchase_subscription_from_balance(
     except Exception:
         pass
 
-    billing_text = (
-        "списано <b>0 ⭐️</b> (режим админа)"
-        if admin_mode
-        else f"списано <b>{price} ⭐️</b>"
-    )
+    billing_text = "списано <b>0 ⭐️</b>" if admin_mode else f"списано <b>{price} ⭐️</b>"
     msg = (
         f"✅ <b>Подписка оформлена!</b>\n"
         f"━━━━━━━━━━━━━━━\n"
@@ -803,23 +781,24 @@ async def cmd_start(message: types.Message, state: FSMContext):
     if message.chat.type in ("group", "supergroup", "channel"):
         register_known_chat(message.chat)
 
-    kb = await build_private_start_keyboard(user_id)
+    kb = await build_private_start_keyboard()
     await message.answer(
-        "🎰 <b>Казино 777 — бот для групповых чатов</b>\n"
-        "━━━━━━━━━━━━━━━\n"
-        "<b>Как подключить к своей группе:</b>\n"
-        "1. Пополни баланс профиля на любую сумму и нажми <b>«Добавить бота в группу»</b>.\n"
-        "2. Выдай боту право отправлять сообщения (и при необходимости напиши <code>/id</code> в чате, чтобы узнать его ID).\n"
-        "3. Купи подписку на чат — подписка и подарки в этом чате списываются <b>с баланса твоего профиля</b> (для админа бота списаний нет).\n"
-        "4. Участники кидают 🎰 — при <b>777</b> открывается 1 ячейка (2 розы, 2 подарка, 11 мишек, 10 пустых).\n\n"
-        "<b>Тарифы подписки для чатов:</b>\n"
-        "• <b>7 дней</b> — <b>50 ⭐️</b>\n"
-        "• <b>30 дней</b> — <b>150 ⭐️</b>\n"
-        "━━━━━━━━━━━━━━━\n"
-        "Команды: /profile, /sub, /substatus, /id",
+        render_start_text(),
         reply_markup=kb,
         parse_mode="HTML",
     )
+
+
+@dp.callback_query(F.data == "open_start_menu")
+async def on_open_start_menu(callback: types.CallbackQuery, state: FSMContext):
+    await state.clear()
+    kb = await build_private_start_keyboard()
+    await callback.message.answer(
+        render_start_text(),
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+    await callback.answer()
 
 
 @dp.message(Command("profile"))
@@ -877,7 +856,7 @@ async def on_topup_menu(callback: types.CallbackQuery, state: FSMContext):
             ],
             [
                 InlineKeyboardButton(
-                    text="⬅️ Назад в профиль",
+                    text="⬅️ Назад",
                     callback_data="open_profile",
                 )
             ],
@@ -902,6 +881,7 @@ async def on_custom_topup_prompt(callback: types.CallbackQuery, state: FSMContex
         f"✍️ Введите число — сколько ⭐️ зачислить на ваш баланс "
         f"(от <code>{MIN_TOPUP_STARS}</code> до <code>{MAX_TOPUP_STARS}</code>).\n"
         f"Например: <code>75</code>",
+        reply_markup=build_back_keyboard("topup_menu"),
         parse_mode="HTML",
     )
     await callback.answer()
@@ -914,8 +894,8 @@ async def on_custom_topup_amount(message: types.Message, state: FSMContext):
         amount = int(raw)
     except ValueError:
         await message.reply(
-            f"❌ Введите целое число от <code>{MIN_TOPUP_STARS}</code> до <code>{MAX_TOPUP_STARS}</code> "
-            f"или нажмите /profile для отмены.",
+            f"❌ Введите целое число от <code>{MIN_TOPUP_STARS}</code> до <code>{MAX_TOPUP_STARS}</code>.",
+            reply_markup=build_back_keyboard("topup_menu"),
             parse_mode="HTML",
         )
         return
@@ -923,6 +903,7 @@ async def on_custom_topup_amount(message: types.Message, state: FSMContext):
     if amount < MIN_TOPUP_STARS or amount > MAX_TOPUP_STARS:
         await message.reply(
             f"❌ Сумма должна быть от <code>{MIN_TOPUP_STARS}</code> до <code>{MAX_TOPUP_STARS}</code> ⭐️.",
+            reply_markup=build_back_keyboard("topup_menu"),
             parse_mode="HTML",
         )
         return
@@ -952,7 +933,6 @@ async def on_do_topup(callback: types.CallbackQuery):
 @dp.callback_query(F.data == "charity_menu")
 async def on_charity_menu(callback: types.CallbackQuery, state: FSMContext):
     await state.clear()
-    admin_bal = get_user_balance(ADMIN_ID)
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -978,16 +958,15 @@ async def on_charity_menu(callback: types.CallbackQuery, state: FSMContext):
             [
                 InlineKeyboardButton(
                     text="⬅️ Назад",
-                    callback_data="open_profile",
+                    callback_data="open_start_menu",
                 )
             ],
         ]
     )
     await callback.message.answer(
-        f"🤝 <b>Благотворительность и пополнение бота</b>\n"
+        f"🤝 <b>Благотворительность</b>\n"
         f"━━━━━━━━━━━━━━━\n"
-        f"Звёзды поступают на баланс бота и зачисляются на профиль администратора "
-        f"(<code>{ADMIN_ID}</code>), текущий баланс профиля админа: <b>{admin_bal} ⭐️</b>.\n\n"
+        f"Пополнение бота звёздами — звёзды зачисляются на баланс бота и профиль администратора.\n\n"
         f"Выберите сумму (от <code>{MIN_TOPUP_STARS}</code> до <code>{MAX_TOPUP_STARS}</code> ⭐️):",
         reply_markup=kb,
         parse_mode="HTML",
@@ -1002,6 +981,7 @@ async def on_custom_charity_prompt(callback: types.CallbackQuery, state: FSMCont
         f"🤝 Введите сумму благотворительности в ⭐️ "
         f"(от <code>{MIN_TOPUP_STARS}</code> до <code>{MAX_TOPUP_STARS}</code>).\n"
         f"Например: <code>200</code>",
+        reply_markup=build_back_keyboard("charity_menu"),
         parse_mode="HTML",
     )
     await callback.answer()
@@ -1014,8 +994,8 @@ async def on_custom_charity_amount(message: types.Message, state: FSMContext):
         amount = int(raw)
     except ValueError:
         await message.reply(
-            f"❌ Введите целое число от <code>{MIN_TOPUP_STARS}</code> до <code>{MAX_TOPUP_STARS}</code> "
-            f"или нажмите /profile для отмены.",
+            f"❌ Введите целое число от <code>{MIN_TOPUP_STARS}</code> до <code>{MAX_TOPUP_STARS}</code>.",
+            reply_markup=build_back_keyboard("charity_menu"),
             parse_mode="HTML",
         )
         return
@@ -1023,6 +1003,7 @@ async def on_custom_charity_amount(message: types.Message, state: FSMContext):
     if amount < MIN_TOPUP_STARS or amount > MAX_TOPUP_STARS:
         await message.reply(
             f"❌ Сумма должна быть от <code>{MIN_TOPUP_STARS}</code> до <code>{MAX_TOPUP_STARS}</code> ⭐️.",
+            reply_markup=build_back_keyboard("charity_menu"),
             parse_mode="HTML",
         )
         return
@@ -1094,15 +1075,19 @@ async def on_buy_plan_click(callback: types.CallbackQuery, state: FSMContext):
                 )
             ]
         )
+    buttons.append(
+        [
+            InlineKeyboardButton(
+                text="⬅️ Назад",
+                callback_data="open_start_menu",
+            )
+        ]
+    )
 
     await state.set_state(BuySubStates.waiting_chat_id)
     await state.update_data(plan_key=plan_key)
 
-    pay_note = (
-        "🛡 Режим администратора: <b>звёзды с вашего баланса не списываются</b>."
-        if admin_mode
-        else "Оплата спишется с вашего баланса в профиле."
-    )
+    pay_note = "" if admin_mode else "Оплата спишется с вашего баланса в профиле."
 
     await callback.message.answer(
         f"🎟 <b>{plan['title']} ({plan['stars']} ⭐️)</b>\n"
@@ -1124,6 +1109,7 @@ async def on_manual_chat_prompt(callback: types.CallbackQuery, state: FSMContext
     await callback.message.answer(
         "✍️ Отправьте числовой <b>Chat ID</b> группы/супергруппы (например, <code>-1001234567890</code>).\n"
         "Узнать его можно командой <code>/id</code> в самом чате.",
+        reply_markup=build_back_keyboard(f"buyplan_{plan_key}"),
         parse_mode="HTML",
     )
     await callback.answer()
@@ -1133,30 +1119,32 @@ async def on_manual_chat_prompt(callback: types.CallbackQuery, state: FSMContext
 async def on_manual_chat_id(message: types.Message, state: FSMContext):
     if not message.from_user:
         return
+    data = await state.get_data()
+    plan_key = data.get("plan_key", "7d")
     raw_id = (message.text or "").strip()
     try:
         group_id = int(raw_id)
     except ValueError:
         await message.reply(
             "❌ Некорректный ID чата. Введите число, например <code>-1001234567890</code>.",
+            reply_markup=build_back_keyboard(f"buyplan_{plan_key}"),
             parse_mode="HTML",
         )
         return
 
-    data = await state.get_data()
-    plan_key = data.get("plan_key", "7d")
     await state.clear()
 
     if not await is_chat_admin_or_owner(group_id, message.from_user.id):
         await message.reply(
-            "❌ Вы не являетесь администратором/владельцем этого чата или бот не имеет доступа к чату."
+            "❌ Вы не являетесь администратором/владельцем этого чата или бот не имеет доступа к чату.",
+            reply_markup=build_back_keyboard(f"buyplan_{plan_key}"),
         )
         return
 
     _, msg, _ = await purchase_subscription_from_balance(
         message.from_user.id, group_id, plan_key
     )
-    await message.answer(msg, parse_mode="HTML")
+    await message.answer(msg, reply_markup=build_back_keyboard("open_start_menu"), parse_mode="HTML")
 
 
 @dp.callback_query(F.data.startswith("paychat_"))
@@ -1178,7 +1166,7 @@ async def on_pay_known_chat(callback: types.CallbackQuery, state: FSMContext):
     _, msg, _ = await purchase_subscription_from_balance(
         callback.from_user.id, group_id, plan_key
     )
-    await callback.message.answer(msg, parse_mode="HTML")
+    await callback.message.answer(msg, reply_markup=build_back_keyboard("open_start_menu"), parse_mode="HTML")
     await callback.answer()
 
 
@@ -1215,7 +1203,8 @@ async def on_successful_payment(message: types.Message):
         new_admin_bal = add_user_balance(ADMIN_ID, stars)
         await message.answer(
             f"🤝 <b>Спасибо за благотворительность!</b>\n"
-            f"Зачислено <b>{stars} ⭐️</b> на баланс бота / профиль администратора.",
+            f"Зачислено <b>{stars} ⭐️</b> на баланс бота.",
+            reply_markup=build_back_keyboard("open_start_menu"),
             parse_mode="HTML",
         )
         if message.from_user.id != ADMIN_ID:
@@ -1322,7 +1311,6 @@ async def on_dice(message: types.Message):
         )
         return
 
-    # В Telegram значение 64 у слота 🎰 соответствует 777
     if message.dice.value != 64:
         return
 
