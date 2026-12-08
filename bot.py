@@ -459,8 +459,7 @@ async def send_gift_for_chat(
         return False, "Подписка чата не привязана к владельцу или истекла."
 
     if is_admin(owner_id):
-        ok, status_msg = await send_real_gift_raw(winner_user_id, prize_emoji)
-        return ok, status_msg
+        return await send_real_gift_raw(winner_user_id, prize_emoji)
 
     gift_cost = int(GIFT_PRICES.get(prize_emoji, 0))
     async with get_user_lock(owner_id):
@@ -587,35 +586,36 @@ def build_back_keyboard(callback_data: str = "open_start_menu") -> InlineKeyboar
 
 
 def build_profile_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            InlineKeyboardButton(
-                text="💳 Пополнить баланс",
-                callback_data="topup_menu",
-            ),
-            InlineKeyboardButton(
-                text="🤝 Благотворительность",
-                callback_data="charity_menu",
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                text="🎟 Купить 7 дн. (50 ⭐️)",
-                callback_data="buyplan_7d",
-            ),
-            InlineKeyboardButton(
-                text="🌟 Купить 30 дн. (150 ⭐️)",
-                callback_data="buyplan_30d",
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                text="⬅️ Назад",
-                callback_data="open_start_menu",
-            )
-        ],
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="💳 Пополнить баланс",
+                    callback_data="topup_menu",
+                ),
+                InlineKeyboardButton(
+                    text="🤝 Благотворительность",
+                    callback_data="charity_menu",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🎟 Купить 7 дн. (50 ⭐️)",
+                    callback_data="buyplan_7d",
+                ),
+                InlineKeyboardButton(
+                    text="🌟 Купить 30 дн. (150 ⭐️)",
+                    callback_data="buyplan_30d",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⬅️ Назад",
+                    callback_data="open_start_menu",
+                )
+            ],
+        ]
+    )
 
 
 async def build_private_start_keyboard() -> InlineKeyboardMarkup:
@@ -1173,6 +1173,10 @@ async def on_pay_known_chat(callback: types.CallbackQuery, state: FSMContext):
 # ---------- ОПЛАТА TELEGRAM STARS (XTR) ----------
 @dp.pre_checkout_query()
 async def on_pre_checkout(pre_checkout_query: PreCheckoutQuery):
+    logging.info(
+        f"PreCheckout | user_id={pre_checkout_query.from_user.id} | "
+        f"payload={pre_checkout_query.invoice_payload} | amount={pre_checkout_query.total_amount}"
+    )
     await pre_checkout_query.answer(ok=True)
 
 
@@ -1201,6 +1205,7 @@ async def on_successful_payment(message: types.Message):
 
     if purpose == "charity":
         new_admin_bal = add_user_balance(ADMIN_ID, stars)
+        logging.info(f"CharityCredited | admin_id={ADMIN_ID} | stars={stars} | new_bal={new_admin_bal}")
         await message.answer(
             f"🤝 <b>Спасибо за благотворительность!</b>\n"
             f"Зачислено <b>{stars} ⭐️</b> на баланс бота.",
@@ -1222,6 +1227,7 @@ async def on_successful_payment(message: types.Message):
                 pass
     else:
         new_bal = add_user_balance(message.from_user.id, stars)
+        logging.info(f"TopupCredited | user_id={message.from_user.id} | stars={stars} | new_bal={new_bal}")
         await message.answer(
             f"✅ <b>Баланс пополнен на {stars} ⭐️!</b>\n"
             f"💰 Текущий баланс профиля: <b>{new_bal} ⭐️</b>",
