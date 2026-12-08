@@ -6,6 +6,7 @@ import random
 import sqlite3
 import time
 from aiogram import Bot, Dispatcher, F, types
+from aiogram.enums import ContentType
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
@@ -674,7 +675,7 @@ def render_start_text() -> str:
         "1. Пополни баланс профиля на любую сумму и нажми <b>«Добавить бота в группу»</b>.\n"
         "2. Выдай боту право отправлять сообщения (и при необходимости напиши <code>/id</code> в чате, чтобы узнать его ID).\n"
         "3. Купи подписку на чат — подписка и подарки в этом чате списываются <b>с баланса твоего профиля</b>.\n"
-        "4. Участники кидают 🎰 — при <b>777</b> открывается 1 ячейка (2 розы, 2 подарка, 11 мишек, 10 пустых).\n\n"
+        "4. Участники кидают 🎰 в чате — при <b>777</b> открывается 1 ячейка (2 розы, 2 подарка, 11 мишек, 10 пустых).\n\n"
         "<b>Тарифы подписки для чатов:</b>\n"
         "• <b>7 дней</b> — <b>50 ⭐️</b>\n"
         "• <b>30 дней</b> — <b>150 ⭐️</b>\n"
@@ -771,7 +772,77 @@ async def purchase_subscription_from_balance(
     return True, msg, new_bal
 
 
-# ================= ХЭНДЛЕРЫ =================
+# ================= ОПЛАТА TELEGRAM STARS (XTR) =================
+@dp.pre_checkout_query()
+async def on_pre_checkout(pre_checkout_query: PreCheckoutQuery):
+    logging.info(
+        f"PreCheckout | user_id={pre_checkout_query.from_user.id} | "
+        f"payload={pre_checkout_query.invoice_payload} | amount={pre_checkout_query.total_amount}"
+    )
+    await pre_checkout_query.answer(ok=True)
+
+
+@dp.message(F.content_type == ContentType.SUCCESSFUL_PAYMENT)
+async def on_successful_payment(message: types.Message):
+    sp = message.successful_payment
+    if not sp or not message.from_user:
+        return
+
+    payload = sp.invoice_payload or ""
+    parts = payload.split(":", maxsplit=1)
+    purpose = parts[0] if len(parts) == 2 else "topup"
+    try:
+        stars = int(parts[1]) if len(parts) == 2 else int(sp.total_amount)
+    except ValueError:
+        stars = int(sp.total_amount)
+
+    is_new = record_payment_once(
+        telegram_charge_id=sp.telegram_payment_charge_id,
+        user_id=message.from_user.id,
+        stars=stars,
+        purpose=purpose,
+    )
+    if not is_new:
+        return
+
+    if purpose == "charity":
+        new_admin_bal = add_user_balance(ADMIN_ID, stars)
+        logging.info(
+            f"CharityCredited | admin_id={ADMIN_ID} | stars={stars} | new_bal={new_admin_bal}"
+        )
+        await message.answer(
+            f"🤝 <b>Спасибо за благотворительность!</b>\n"
+            f"Зачислено <b>{stars} ⭐️</b> на баланс бота.",
+            reply_markup=build_back_keyboard("open_start_menu"),
+            parse_mode="HTML",
+        )
+        if message.from_user.id != ADMIN_ID:
+            try:
+                await bot.send_message(
+                    ADMIN_ID,
+                    f"🤝 <b>Новое пополнение через Благотворительность</b>\n"
+                    f"━━━━━━━━━━━━━━━\n"
+                    f"🙋 Отправитель: {format_user_html(message.from_user)} (<code>{message.from_user.id}</code>)\n"
+                    f"⭐️ Сумма: <b>+{stars} ⭐️</b>\n"
+                    f"💰 Баланс профиля админа: <b>{new_admin_bal} ⭐️</b>",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+    else:
+        new_bal = add_user_balance(message.from_user.id, stars)
+        logging.info(
+            f"TopupCredited | user_id={message.from_user.id} | stars={stars} | new_bal={new_bal}"
+        )
+        await message.answer(
+            f"✅ <b>Баланс пополнен на {stars} ⭐️!</b>\n"
+            f"💰 Текущий баланс профиля: <b>{new_bal} ⭐️</b>",
+            reply_markup=build_profile_keyboard(message.from_user.id),
+            parse_mode="HTML",
+        )
+
+
+# ================= ОСНОВНЫЕ ХЭНДЛЕРЫ =================
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message, state: FSMContext):
     await state.clear()
@@ -1170,72 +1241,6 @@ async def on_pay_known_chat(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-# ---------- ОПЛАТА TELEGRAM STARS (XTR) ----------
-@dp.pre_checkout_query()
-async def on_pre_checkout(pre_checkout_query: PreCheckoutQuery):
-    logging.info(
-        f"PreCheckout | user_id={pre_checkout_query.from_user.id} | "
-        f"payload={pre_checkout_query.invoice_payload} | amount={pre_checkout_query.total_amount}"
-    )
-    await pre_checkout_query.answer(ok=True)
-
-
-@dp.message(F.successful_payment)
-async def on_successful_payment(message: types.Message):
-    sp = message.successful_payment
-    if not sp or not message.from_user:
-        return
-
-    payload = sp.invoice_payload or ""
-    parts = payload.split(":", maxsplit=1)
-    purpose = parts[0] if len(parts) == 2 else "topup"
-    try:
-        stars = int(parts[1]) if len(parts) == 2 else int(sp.total_amount)
-    except ValueError:
-        stars = int(sp.total_amount)
-
-    is_new = record_payment_once(
-        telegram_charge_id=sp.telegram_payment_charge_id,
-        user_id=message.from_user.id,
-        stars=stars,
-        purpose=purpose,
-    )
-    if not is_new:
-        return
-
-    if purpose == "charity":
-        new_admin_bal = add_user_balance(ADMIN_ID, stars)
-        logging.info(f"CharityCredited | admin_id={ADMIN_ID} | stars={stars} | new_bal={new_admin_bal}")
-        await message.answer(
-            f"🤝 <b>Спасибо за благотворительность!</b>\n"
-            f"Зачислено <b>{stars} ⭐️</b> на баланс бота.",
-            reply_markup=build_back_keyboard("open_start_menu"),
-            parse_mode="HTML",
-        )
-        if message.from_user.id != ADMIN_ID:
-            try:
-                await bot.send_message(
-                    ADMIN_ID,
-                    f"🤝 <b>Новое пополнение через Благотворительность</b>\n"
-                    f"━━━━━━━━━━━━━━━\n"
-                    f"🙋 Отправитель: {format_user_html(message.from_user)} (<code>{message.from_user.id}</code>)\n"
-                    f"⭐️ Сумма: <b>+{stars} ⭐️</b>\n"
-                    f"💰 Баланс профиля админа: <b>{new_admin_bal} ⭐️</b>",
-                    parse_mode="HTML",
-                )
-            except Exception:
-                pass
-    else:
-        new_bal = add_user_balance(message.from_user.id, stars)
-        logging.info(f"TopupCredited | user_id={message.from_user.id} | stars={stars} | new_bal={new_bal}")
-        await message.answer(
-            f"✅ <b>Баланс пополнен на {stars} ⭐️!</b>\n"
-            f"💰 Текущий баланс профиля: <b>{new_bal} ⭐️</b>",
-            reply_markup=build_profile_keyboard(message.from_user.id),
-            parse_mode="HTML",
-        )
-
-
 # ---------- СЛУЖЕБНЫЕ КОМАНДЫ И ИГРА ----------
 @dp.message(Command("id"))
 async def cmd_id(message: types.Message):
@@ -1303,8 +1308,10 @@ async def cmd_gifts(message: types.Message):
 
 @dp.message(F.dice)
 async def on_dice(message: types.Message):
-    if message.chat.type in ("group", "supergroup", "channel"):
-        register_known_chat(message.chat)
+    if message.chat.type not in ("group", "supergroup"):
+        return
+
+    register_known_chat(message.chat)
 
     if not message.from_user or not message.dice:
         return
